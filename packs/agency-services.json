@@ -1,0 +1,38 @@
+{
+  "name": "agency-services",
+  "sells": "Agency and freelance services",
+  "queries": [
+    "\"looking for an agency\"",
+    "\"recommend an agency\"",
+    "\"looking for a freelancer\"",
+    "\"looking for a consultant\""
+  ],
+  "need": [
+    "agency",
+    "agencies",
+    "freelancer",
+    "freelancers",
+    "consultant",
+    "contractor",
+    "RFP",
+    "request for proposals"
+  ],
+  "boost": [
+    "marketing",
+    "ads",
+    "design",
+    "brand",
+    "SEO"
+  ],
+  "exclude": [
+    "travel agency",
+    "housing",
+    "letting agency",
+    "model agency"
+  ],
+  "patrol": [
+    "\"looking for an agency\"",
+    "\"recommend an agency\"",
+    "\"looking for a freelancer\""
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "name": "email-marketing",
+  "sells": "Email marketing and newsletter software",
+  "queries": [
+    "\"alternative to Mailchimp\"",
+    "\"newsletter tool\" recommend",
+    "\"email marketing\" \"anyone recommend\"",
+    "\"looking for\" \"email marketing\""
+  ],
+  "need": [
+    "Mailchimp",
+    "newsletter tool",
+    "newsletter platform",
+    "email marketing",
+    "Klaviyo",
+    "Brevo",
+    "ConvertKit",
+    "bulk email"
+  ],
+  "boost": [
+    "subscribers",
+    "ecommerce",
+    "Shopify"
+  ],
+  "exclude": [],
+  "patrol": [
+    "\"alternative to Mailchimp\"",
+    "\"looking for\" \"email marketing tool\""
+  ]
+}

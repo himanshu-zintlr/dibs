@@ -1,0 +1,29 @@
+{
+  "name": "crm",
+  "sells": "CRM software",
+  "queries": [
+    "\"looking for a CRM\"",
+    "\"recommend a CRM\"",
+    "\"which CRM\"",
+    "\"alternative to HubSpot\"",
+    "\"alternative to Salesforce\""
+  ],
+  "need": [
+    "CRM",
+    "HubSpot",
+    "Salesforce",
+    "Pipedrive",
+    "Zoho"
+  ],
+  "boost": [
+    "small business",
+    "sales team",
+    "startup"
+  ],
+  "exclude": [],
+  "patrol": [
+    "\"looking for a CRM\"",
+    "\"recommend a CRM\"",
+    "\"moving away from HubSpot\""
+  ]
+}

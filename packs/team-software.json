@@ -1,0 +1,42 @@
+{
+  "name": "team-software",
+  "sells": "Software for teams: project tracking, dev tools, monitoring, support desks",
+  "queries": [
+    "\"alternatives to Jira\"",
+    "\"looking for a SaaS\"",
+    "\"looking for a vendor\"",
+    "\"can anyone recommend\" \"our team\""
+  ],
+  "need": [
+    "Jira",
+    "Confluence",
+    "Notion",
+    "Slack",
+    "SaaS",
+    "vendor",
+    "project management",
+    "helpdesk",
+    "ticketing",
+    "orchestration",
+    "CI/CD",
+    "GitHub action",
+    "GH action",
+    "our team",
+    "my team",
+    "our company",
+    "for work"
+  ],
+  "boost": [
+    "self-hosted",
+    "self-hostable",
+    "SSO"
+  ],
+  "exclude": [
+    "market stall",
+    "streaming service"
+  ],
+  "patrol": [
+    "\"alternative to Jira\"",
+    "\"looking for a tool\" \"our team\""
+  ]
+}

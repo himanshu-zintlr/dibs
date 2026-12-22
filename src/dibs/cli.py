@@ -1,0 +1,227 @@
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+import webbrowser
+from pathlib import Path
+
+from rich.console import Console
+from rich.panel import Panel
+from rich.text import Text
+
+from . import __version__, demo, hunt, judge, packs, patrol, scoring, slack
+from .models import Post
+from .store import Store
+
+console = Console()
+
+
+def clean(text):
+    """Posts are untrusted: drop control characters so they cannot drive the terminal."""
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", "", text or "")
+
+
+def ago(created_at):
+    hours = scoring.age_hours(created_at)
+    return f"{int(hours * 60)}m ago" if hours < 1 else f"{int(hours)}h ago" if hours < 48 else f"{int(hours / 24)}d ago"
+
+
+def card(row):
+    hot = row["score"] >= 75
+    body = Text()
+    body.append(clean(row["wants"]) or " ".join(clean(row["text"]).split())[:240], style="bold")
+    needs = json.loads(row["must_haves"])
+    if needs:
+        body.append("\nMust have: " + clean(", ".join(needs)))
+    body.append("\nWhy: " + clean(" · ".join(json.loads(row["why"]))), style="dim")
+    if row["url"]:
+        body.append("\n" + clean(row["url"]), style="cyan")
+    who = f" · {clean(row['author'])}" if row["author"] else ""
+    title = Text(f"#{row['n']}  {row['score']}  {'DIBS?' if hot else 'maybe'}  {row['source']}{who} · {ago(row['created_at'])}")
+    console.print(Panel(body, title=title, title_align="left", border_style="red" if hot else "yellow"))
+
+
+def use_ai(args):
+    if args.no_ai:
+        console.print("[yellow]Rules only.[/] In our test, about 4 in 10 of these alerts were wrong.")
+        return False
+    return True
+
+
+def cmd_hunt(args):
+    pack, store = packs.find(args.pack), Store()
+    ai = use_ai(args)
+    client = judge.make_client() if ai else None
+    while True:
+        with console.status(f"Sweeping for people who need: {pack['sells']}"):
+            posts, problems = hunt.collect(pack, time.time() - args.days * 86400)
+            saved, judged = hunt.triage(posts, pack, store, ai, client)
+        for p in problems:
+            console.print(f"[yellow]Skipped {clean(p)}[/]", highlight=False)
+        console.print(f"{len(posts)} posts swept, {judged} worth a look, [bold]{len(saved)} lead{'' if len(saved) == 1 else 's'}[/].")
+        for row in sorted(saved, key=lambda r: -r["score"]):
+            card(row)
+        alert(store, args.min_score)
+        if not args.every:
+            return
+        console.print(f"[dim]Next sweep in {args.every} minutes. Ctrl+C to stop.[/]")
+        time.sleep(max(15, args.every) * 60)
+
+
+def alert(store, minimum):
+    hook = os.environ.get("DIBS_SLACK_WEBHOOK")
+    if not hook:
+        return
+    for row in store.unalerted(minimum):
+        try:
+            slack.send(hook, row)
+        except (OSError, ValueError) as e:
+            reason = e if isinstance(e, ValueError) else type(e).__name__
+            console.print(f"[yellow]Slack alert failed: {reason}[/]")
+            return
+        store.mark_alerted(row["n"])
+
+
+def cmd_patrol(args):
+    pack = packs.find(args.pack)
+    for url in patrol.links(pack, args.site):
+        console.print(url, style="cyan", soft_wrap=True, highlight=False)
+        if not args.print_only:
+            webbrowser.open(url)
+    console.print("See a real ask? Copy the post, then run [bold]dibs add --pack " + pack["name"] + "[/] and paste it.")
+
+
+def cmd_add(args):
+    pack, store = packs.find(args.pack), Store()
+    if args.file:
+        text = Path(args.file).read_text(encoding="utf-8")
+    else:
+        if sys.stdin.isatty():
+            console.print(f"Paste the post, then press Enter and {'Ctrl+Z, Enter' if os.name == 'nt' else 'Ctrl+D'}.")
+        text = sys.stdin.read()
+    text = text.strip()
+    if not text:
+        raise ValueError("nothing was pasted")
+    if args.url and not args.url.startswith("https://"):
+        raise ValueError("--url must start with https://")
+    created = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - args.hours_ago * 3600))
+    post = Post("paste:" + hashlib.sha256(" ".join(text.split()).encode()).hexdigest()[:16], args.source, args.url, "", text, created, args.replies)
+    ai = use_ai(args)
+    saved, _ = hunt.triage([post], pack, store, ai, force=True)
+    if saved:
+        card(saved[0])
+        alert(store, args.min_score)
+    else:
+        console.print("Not a work buyer, as far as I can tell. Nothing saved.")
+
+
+def cmd_list(args):
+    rows = Store().leads(limit=args.limit)
+    for row in rows:
+        card(row)
+    if not rows:
+        console.print("No open leads. Try [bold]dibs hunt[/] or [bold]dibs patrol[/].")
+
+
+def cmd_claim(args):
+    store = Store()
+    row = store.get(args.n)
+    if not row:
+        raise ValueError(f"no lead #{args.n}")
+    if row["status"] == "claimed":
+        console.print("You already called dibs on that one.")
+        return
+    store.set_status(args.n, "claimed")
+    console.print(f"[bold green]DIBS![/] #{args.n} is yours, posted {ago(row['created_at'])}. Go say hello: {clean(row['url'])}", highlight=False)
+
+
+def cmd_drop(args):
+    if not Store().set_status(args.n, "dropped"):
+        raise ValueError(f"no lead #{args.n}")
+    console.print(f"Dropped #{args.n}.")
+
+
+def cmd_graveyard(args):
+    rows = Store().graveyard()
+    console.print(f"[bold]The graveyard[/]: {len(rows)} leads nobody called dibs on within 3 days.")
+    for row in rows[:20]:
+        console.print(Text(f"  RIP #{row['n']} ({row['score']}) " + (clean(row["wants"]) or " ".join(clean(row["text"]).split())[:80])))
+
+
+def cmd_stats(args):
+    s = Store().stats()
+    def span(m):
+        return "-" if m is None else f"{m:.0f} min" if m < 120 else f"{m / 60:.1f} h"
+    console.print(f"Dibs called: {s['claimed']}   Fastest: {span(s['fastest'])}   Average: {span(s['average'])}   "
+                  f"Weekly streak: {s['streak']}   Graveyard: {s['graveyard']}")
+
+
+def cmd_packs(args):
+    for name, path in sorted(packs.available().items()):
+        console.print(f"[bold]{name}[/]  {packs.load(path)['sells']}")
+
+
+def cmd_demo(args):
+    demo.run(card, console)
+
+
+def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    ap = argparse.ArgumentParser(prog="dibs", description="Someone just asked for what you sell. Call dibs.")
+    ap.add_argument("--version", action="version", version=__version__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def add(name, fn, text):
+        p = sub.add_parser(name, help=text)
+        p.set_defaults(fn=fn)
+        return p
+
+    def scoring_args(p):
+        p.add_argument("--pack", default="b2b-data-india", help="bundled pack name or path to your own .json")
+        p.add_argument("--no-ai", action="store_true", help="free rules only; much noisier")
+        p.add_argument("--min-score", type=int, default=60, help="lowest score sent to Slack")
+
+    p = add("hunt", cmd_hunt, "search open sites for buyers")
+    scoring_args(p)
+    p.add_argument("--days", type=float, default=7)
+    p.add_argument("--every", type=int, metavar="MINUTES", help="keep sweeping (15 minutes or more)")
+    p = add("patrol", cmd_patrol, "open buyer searches in your own browser")
+    p.add_argument("--pack", default="b2b-data-india")
+    p.add_argument("--site", choices=patrol.SITES, default="linkedin")
+    p.add_argument("--print-only", action="store_true")
+    p = add("add", cmd_add, "score a post you paste in")
+    scoring_args(p)
+    p.add_argument("--file")
+    p.add_argument("--url", default="")
+    p.add_argument("--source", default="linkedin")
+    p.add_argument("--hours-ago", type=float, default=0)
+    p.add_argument("--replies", type=int, default=0)
+    p = add("list", cmd_list, "show open leads")
+    p.add_argument("--limit", type=int, default=20)
+    for name, fn, text in (("claim", cmd_claim, "call dibs on a lead"), ("drop", cmd_drop, "dismiss a lead")):
+        add(name, fn, text).add_argument("n", type=int)
+    add("graveyard", cmd_graveyard, "leads that got away")
+    add("stats", cmd_stats, "your speed and streak")
+    add("packs", cmd_packs, "list signal packs")
+    add("demo", cmd_demo, "see it work on made-up posts, offline")
+    args = ap.parse_args(argv)
+    try:
+        args.fn(args)
+    except judge.JudgeError as e:
+        console.print(Text(f"AI check unavailable: {e}\nSet it up, or add --no-ai for the free, noisier rules.", style="red"))
+        return 2
+    except (ValueError, OSError) as e:
+        console.print(Text(str(e), style="red"))
+        return 1
+    except KeyboardInterrupt:
+        console.print("Stopped.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

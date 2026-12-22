@@ -1,0 +1,67 @@
+{
+  "name": "b2b-data-india",
+  "sells": "Verified B2B contact data for Indian companies",
+  "queries": [
+    "\"b2b data\" vendor",
+    "\"data vendor\" emails",
+    "\"lead database\"",
+    "\"alternative to ZoomInfo\"",
+    "\"alternative to Apollo.io\"",
+    "\"verified emails\""
+  ],
+  "need": [
+    "b2b data",
+    "data vendor",
+    "data provider",
+    "contact data",
+    "lead database",
+    "lead list",
+    "lead lists",
+    "email list",
+    "verified emails",
+    "verified work emails",
+    "verified email",
+    "email finder",
+    "ZoomInfo",
+    "Apollo.io",
+    "Lusha",
+    "Cognism",
+    "prospect list",
+    "Clearbit",
+    "company data",
+    "list of companies",
+    "companies database",
+    "database of companies",
+    "company database",
+    "business data provider",
+    "sales leads",
+    "office addresses",
+    "registered businesses",
+    "email address validation"
+  ],
+  "boost": [
+    "India",
+    "Indian",
+    "DPDP",
+    "lakh",
+    "Bengaluru",
+    "Bangalore",
+    "Mumbai",
+    "Delhi"
+  ],
+  "exclude": [
+    "market data",
+    "stock data",
+    "crypto",
+    "weather data",
+    "training data",
+    "CKAN"
+  ],
+  "patrol": [
+    "\"looking for\" \"data vendor\"",
+    "\"looking for\" \"B2B data\" India",
+    "\"recommend\" \"B2B data\"",
+    "\"alternative to Apollo\"",
+    "\"alternative to ZoomInfo\""
+  ]
+}

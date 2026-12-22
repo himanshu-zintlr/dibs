@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+*.db
+dist/
+*.egg-info/
+.pytest_cache/
+# other people's post text stays local; only links and labels are committed
+eval/corpus*.jsonl
+eval/private/
