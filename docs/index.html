@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>dibs: find people asking for what you sell</title>
-<meta name="description" content="A free, open-source app that finds public posts asking for what you sell, scores them and tells you why. Runs on your own computer.">
+<meta name="description" content="A free, open-source app that finds public posts by people who need what you sell and tells you why they fit. Runs on your own computer.">
 <meta property="og:title" content="Someone just asked for what you sell. Call dibs.">
 <meta property="og:image" content="https://himanshu-zintlr.github.io/dibs/app.png">
 <link rel="icon" href="icon.svg">
@@ -31,7 +31,7 @@ section.band{padding:clamp(60px,8vw,130px) max(5vw,16px);display:grid;gap:clamp(
 .hot,.three>div.hot{color:#180301;background:linear-gradient(180deg,#ff4d24,#ff7e55 45%,#ffa583)}
 .hot .bar{background:#0002}.hot .bar i{background:#180301}
 .bars{display:grid;gap:30px;max-width:1000px}
-.bars div{display:grid;gap:9px}.bars span{display:flex;justify-content:space-between;gap:20px}.bar{height:26px;border-radius:99px;background:#0002;overflow:hidden}.bar i{display:block;height:100%}.w85 i{width:85%}.w62 i{width:62%}
+.bars div{display:grid;gap:9px}.bars span{display:flex;justify-content:space-between;gap:20px}.bar{height:26px;border-radius:99px;background:#0002;overflow:hidden}.bar i{display:block;height:100%}.w89 i{width:89%}.w85 i{width:85%}.w62 i{width:62%}
 pre{margin:0;padding:26px;border-radius:20px;background:#101011;overflow-x:auto;font:16px/1.8 Consolas,Menlo,monospace}
 footer{padding:36px max(5vw,16px);border-top:1px solid #262628;display:flex;flex-wrap:wrap;gap:12px 28px;justify-content:space-between;font-size:16px}
 @media(max-width:860px){.three{grid-template-columns:1fr}.three>div{min-height:0}.hero canvas{width:100%;height:58%}.hero{padding-top:50vh}}
@@ -43,22 +43,23 @@ footer{padding:36px max(5vw,16px);border-top:1px solid #262628;display:flex;flex
   <h1>Someone just asked for what you sell.</h1>
   <p>dibs finds the post, tells you why it matters and helps you reply first. Free, open source, and it runs on your own computer.</p>
   <div class="row"><a class="pill go" href="#install">Install dibs</a><a class="pill" href="#how">See how it works</a></div></div></div>
-<section class="band" id="how"><h2>A radar, not another lead list</h2>
-  <img class="shot" src="app.png" width="1440" height="900" alt="The dibs app: a list of scored leads on the left, and one lead with its score explained on the right">
+<section class="band" id="how"><h2>Type a company. Meet its buyers.</h2>
+  <img class="shot" src="app.png" width="1440" height="900" alt="The dibs app: people grouped by how ready they are, and one of them with what they wrote and why they fit">
   <p class="dim">The app with made-up posts, from <code>dibs ui --demo</code>.</p>
   <div class="three">
-    <div class="hot"><h3>Hunt</h3><p>Searches Hacker News, Bluesky and Stack Exchange through their open APIs, and drops the pitches and job ads.</p></div>
-    <div><h3>Patrol</h3><p class="dim">LinkedIn and Reddit do not welcome bots. dibs opens the right searches in your browser. You paste in the real asks.</p></div>
-    <div><h3>Call dibs</h3><p class="dim">Every score shows its reasons. Claim the lead, edit a drafted reply, and send it yourself. dibs never posts for you.</p></div>
+    <div class="hot"><h3>Type a company</h3><p>dibs works out what it sells and writes the searches: the asks, the complaints and the rivals people want to leave.</p></div>
+    <div><h3>See who needs it</h3><p class="dim">AI reads what Google finds on LinkedIn, Reddit, Quora and more, drops the pitches, and sorts people into asking now, has the problem, and worth a look.</p></div>
+    <div><h3>Reply first</h3><p class="dim">Every person comes with a reason and a first draft. Edit it and send it yourself. dibs never posts for you.</p></div>
   </div></section>
 <section class="band hot"><h2>How often is it right?</h2>
   <div class="bars"><div><span><b>With the Claude check</b><span>40 of 47 alerts were real</span></span><div class="bar w85"><i></i></div></div>
+  <div><span><b>With the Gemini check</b><span>40 of 45 alerts were real</span></span><div class="bar w89"><i></i></div></div>
   <div><span><b>Free rules, no key</b><span>32 of 52 alerts were real</span></span><div class="bar w62"><i></i></div></div></div>
-  <p>From 260 public posts the filter had not seen, labelled by an AI and not by people. No LinkedIn posts were in the test, and DeepSeek has not been measured yet. Open sites are quiet: expect a trickle from Hunt.</p></section>
+  <p>From 260 public posts the filter had not seen, labelled by an AI and not by people. No LinkedIn or Google results were in the test, and DeepSeek has not been measured yet.</p></section>
 <section class="band" id="install"><h2>Start in two lines</h2>
   <pre>pip install git+https://github.com/himanshu-zintlr/dibs
 dibs ui</pre>
-  <p class="dim">Needs Python 3.10 or newer, and git. Try <code>dibs ui --demo</code> first if you just want to look around. AI is optional: bring your own DeepSeek or Claude key.</p></section>
+  <p class="dim">Needs Python 3.10 or newer, and git. Try <code>dibs ui --demo</code> first if you just want to look around. Typing a company needs an AI key (Gemini has a free plan). A free Serper key adds LinkedIn, Reddit, Quora, X and Facebook groups.</p></section>
 <footer><span>MIT licence</span><a href="https://github.com/himanshu-zintlr/dibs">Code, docs and test results on GitHub</a></footer>
 <script type="module">import { hero } from './hero.js'; hero(document.getElementById('hero'));</script>
 </body>

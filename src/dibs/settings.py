@@ -4,14 +4,17 @@ import os
 
 from .store import home
 
-DEFAULTS = {"provider": "free", "deepseek_key": "", "pack": "", "auto_minutes": 0}
-PROVIDERS = ("free", "deepseek", "claude")
+DEFAULTS = {"provider": "free", "gemini_key": "", "deepseek_key": "", "serper_key": "", "pack": "", "auto_minutes": 0, "daily": []}
+PROVIDERS = ("free", "gemini", "deepseek", "claude")
 
 
 def load():
     path = home() / "config.json"
     saved = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    return {**DEFAULTS, **{k: v for k, v in saved.items() if k in DEFAULTS}}
+    conf = {**DEFAULTS, **{k: v for k, v in saved.items() if k in DEFAULTS}}
+    if conf["auto_minutes"] >= 1440:  # "once a day" used to be one setting; now each company has its own
+        conf.update(auto_minutes=0, daily=sorted({*conf["daily"], conf["pack"]} - {""}))
+    return conf
 
 
 def save(**changes):
@@ -27,5 +30,8 @@ def save(**changes):
     return conf
 
 
-def deepseek_key():
-    return (os.environ.get("DEEPSEEK_API_KEY") or load()["deepseek_key"]).strip()
+ENV = {"gemini": "GEMINI_API_KEY", "deepseek": "DEEPSEEK_API_KEY", "serper": "SERPER_API_KEY"}
+
+
+def key(provider):
+    return (os.environ.get(ENV[provider]) or load()[provider + "_key"]).strip()

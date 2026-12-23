@@ -1,15 +1,16 @@
-"""The AI check. Uses your own DeepSeek or Anthropic account; nothing here runs without one."""
+"""The AI check. Uses your own Gemini, DeepSeek or Anthropic account; nothing here runs without one."""
 import os
 from importlib.resources import files
 from types import SimpleNamespace
 
 from . import settings
-from .deepseek import DeepSeek, DeepSeekError
+from .clients import CLIENTS, AIError, KeyClient
 
 MODEL = "claude-haiku-5-5"
 BATCH = 20
 MAX_CHARS = 1500
 LABELS = ("work", "personal", "no")
+FIT_LABELS = ("asking", "problem", "maybe", "no")
 
 FORMAT = """
 Return one item per post, using the post's number as `n`.
@@ -39,15 +40,16 @@ def pick_provider(provider=None):
     provider = provider or settings.load()["provider"]
     if provider != "free":
         return provider
-    return "deepseek" if settings.deepseek_key() else "claude"
+    return next((p for p in CLIENTS if settings.key(p)), "claude")
 
 
 def make_client(provider=None):
-    if pick_provider(provider) == "deepseek":
-        key = settings.deepseek_key()
+    provider = pick_provider(provider)
+    if provider in CLIENTS:
+        key = settings.key(provider)
         if not key:
-            raise JudgeError("no DeepSeek key yet. Add one in Settings, or set DEEPSEEK_API_KEY")
-        return DeepSeek(key)
+            raise JudgeError(f"no {CLIENTS[provider].name} key yet. Add one in Settings, or set {settings.ENV[provider]}")
+        return CLIENTS[provider](key)
     try:
         import anthropic
     except ImportError:
@@ -83,22 +85,22 @@ def _claude(client, system, user, shape):
     return resp.parsed_output
 
 
-def _deepseek(client, system, user):
+def _keyed(client, system, user):
     try:
         return client.ask(system, user)
-    except DeepSeekError as e:
+    except AIError as e:
         raise JudgeError(str(e))
 
 
-def strings(value, most=50, longest=200):
+def strings(value, most=50, longest=300):
     """Keep only sane strings from an AI answer."""
     return [v.strip()[:longest] for v in value if isinstance(v, str) and v.strip()][:most] if isinstance(value, list) else []
 
 
 def ask(client, system, user, fields):
     """One JSON object with the given fields ({name: str or list}). Missing or wrong types become empty."""
-    if isinstance(client, DeepSeek):
-        raw = _deepseek(client, system, user)
+    if isinstance(client, KeyClient):
+        raw = _keyed(client, system, user)
     else:
         from pydantic import create_model
         shape = create_model("Answer", **{k: (list[str] if t is list else str, ...) for k, t in fields.items()})
@@ -106,54 +108,53 @@ def ask(client, system, user, fields):
     return {k: strings(raw.get(k)) if t is list else (raw.get(k) if isinstance(raw.get(k), str) else "").strip() for k, t in fields.items()}
 
 
-def _schema():
+def _schema(labels):
     from typing import Literal
 
-    from pydantic import BaseModel
+    from pydantic import BaseModel, create_model
 
     class Item(BaseModel):
         n: int
-        label: Literal["work", "personal", "no"]
         wants: str
         must_haves: list[str]
         reason: str
 
-    class Result(BaseModel):
-        items: list[Item]
-
-    return Result
+    item = create_model("LabelledItem", __base__=Item, label=(Literal[labels], ...))
+    return create_model("Result", items=(list[item], ...))
 
 
-def fence(tag, text, attrs=""):
+def fence(tag, text, attrs="", limit=MAX_CHARS):
     """Posts are untrusted: keep them inside a tag they cannot close."""
-    return f"<{tag}{attrs}>\n{text[:MAX_CHARS].replace('</' + tag, '')}\n</{tag}>"
+    return f"<{tag}{attrs}>\n{text[:limit].replace('</' + tag, '')}\n</{tag}>"
 
 
-def _judge(client, texts):
-    system = prompt("judge_prompt.md") + FORMAT
+def _judge(client, texts, sells=""):
+    labels = FIT_LABELS if sells else LABELS
+    system = prompt("fit_prompt.md") if sells else prompt("judge_prompt.md") + FORMAT
     posts = "\n\n".join(fence("post", t, f' n="{i}"') for i, t in enumerate(texts))
-    if not isinstance(client, DeepSeek):
-        items = _claude(client, system, posts, _schema()).items
+    posts = fence("product", sells) + "\n\n" + posts if sells else posts
+    if not isinstance(client, KeyClient):
+        items = _claude(client, system, posts, _schema(labels)).items
         return {i.n: i for i in items if 0 <= i.n < len(texts)}
-    raw = _deepseek(client, system + JSON_EXAMPLE, posts).get("items")
+    raw = _keyed(client, system if sells else system + JSON_EXAMPLE, posts).get("items")
     out = {}
     for item in raw if isinstance(raw, list) else []:
-        if isinstance(item, dict) and type(item.get("n")) is int and 0 <= item["n"] < len(texts) and item.get("label") in LABELS:
-            wants = item.get("wants")
-            out[item["n"]] = SimpleNamespace(n=item["n"], label=item["label"], wants=wants[:200] if isinstance(wants, str) else "",
-                                             must_haves=strings(item.get("must_haves"), 5))
+        if isinstance(item, dict) and type(item.get("n")) is int and 0 <= item["n"] < len(texts) and item.get("label") in labels:
+            wants, reason = (item.get(k) if isinstance(item.get(k), str) else "" for k in ("wants", "reason"))
+            out[item["n"]] = SimpleNamespace(n=item["n"], label=item["label"], wants=wants[:200], reason=reason[:250], must_haves=strings(item.get("must_haves"), 5))
     if not out:
-        raise JudgeError("unreadable DeepSeek answer")
+        raise JudgeError(f"unreadable {client.name} answer")
     return out
 
 
-def judge_many(texts, client=None):
-    """Return one item (or None if the AI skipped it) per text. Raises JudgeError; never invents an answer."""
+def judge_many(texts, client=None, sells=""):
+    """Return one item (or None if the AI skipped it) per text. With `sells`, posts are sorted by how well they fit that product.
+    Raises JudgeError; never invents an answer."""
     client = client or make_client()
     out = []
     for start in range(0, len(texts), BATCH):
         chunk = texts[start:start + BATCH]
-        got = _judge(client, chunk)
+        got = _judge(client, chunk, sells)
         out += [got.get(i) for i in range(len(chunk))]
     return out
 

@@ -6,17 +6,19 @@ import re
 import sys
 import time
 import webbrowser
+from datetime import datetime
 from pathlib import Path
 
 from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 
-from . import __version__, demo, hunt, judge, packs, patrol, scoring, slack
+from . import __version__, demo, hunt, judge, packs, patrol, scoring, scout, settings, slack
 from .models import Post
-from .store import Store
+from .store import Store, now
 
 console = Console()
+STAGE_NAMES = {"asking": "Asking now", "problem": "Has the problem", "maybe": "Worth a look"}
 
 
 def clean(text):
@@ -25,22 +27,25 @@ def clean(text):
 
 
 def ago(created_at):
+    if not created_at:
+        return "date unknown"
     hours = scoring.age_hours(created_at)
     return f"{int(hours * 60)}m ago" if hours < 1 else f"{int(hours)}h ago" if hours < 48 else f"{int(hours / 24)}d ago"
 
 
 def card(row):
-    hot = row["score"] >= 75
+    hot = row["stage"] == "asking"
     body = Text()
     body.append(clean(row["wants"]) or " ".join(clean(row["text"]).split())[:240], style="bold")
     needs = json.loads(row["must_haves"])
     if needs:
         body.append("\nMust have: " + clean(", ".join(needs)))
-    body.append("\nWhy: " + clean(" · ".join(json.loads(row["why"]))), style="dim")
+    body.append("\nWhy: " + (clean(row["fit"]) or clean(" · ".join(re.sub(r"^\+\d+ ", "", w) for w in json.loads(row["why"])))), style="dim")
     if row["url"]:
         body.append("\n" + clean(row["url"]), style="cyan")
     who = f" · {clean(row['author'])}" if row["author"] else ""
-    title = Text(f"#{row['n']}  {row['score']}  {'DIBS?' if hot else 'maybe'}  {row['source']}{who} · {ago(row['created_at'])}")
+    when = ago(row["created_at"]) if row["created_at"] else f"in the last {row['within']}" if row["within"] else "date unknown"
+    title = Text(f"#{row['n']}  {STAGE_NAMES[row['stage']]}  {row['source']}{who} · {when}")
     console.print(Panel(body, title=title, title_align="left", border_style="red" if hot else "yellow"))
 
 
@@ -54,10 +59,62 @@ def use_ai(args):
 def cmd_hunt(args):
     pack, store = packs.find(args.pack), Store()
     ai = use_ai(args)
-    client = judge.make_client(args.ai_provider) if ai else None
+    sweep(args, pack, store, ai, judge.make_client(args.ai_provider) if ai else None)
+
+
+def cmd_find(args):
+    client = judge.make_client(args.ai_provider if args.ai_provider != "auto" else None)
+    with console.status(f"Learning what {args.company} sells") as status:
+        pack = scout.build(args.company, client, lambda step=None, **k: step and status.update(step))
+    console.print(f"[bold]{clean(pack['name'])}[/]: {clean(pack['sells'])}", highlight=False)
+    console.print(f"[dim]{len(packs.searches(pack))} searches ready. Wrong company? Try its website instead of its name.[/]")
+    if not settings.key("serper"):
+        console.print("[yellow]No search key, so LinkedIn and Reddit are left out. Add one in dibs ui, or set SERPER_API_KEY.[/]")
+    store = Store()
+    before = {r["n"] for r in store.leads(limit=5000)}
+    with console.status("Searching") as status:
+        got = hunt.deep(pack, store, client, settings.key("serper"), lambda step=None, **k: step and status.update(step))
+    for p in got["problems"]:
+        console.print(f"[yellow]Note: {clean(p)}[/]", highlight=False)
+    rows = [r for r in store.leads(limit=5000) if r["pack"] == pack["name"] and r["n"] not in before]
+    for row in rows[:20]:
+        card(row)
+    console.print(f"{got['swept']} posts found, [bold]{len(rows)} new leads[/], {got['searches']} search credits used. See them all in [bold]dibs ui[/].")
+    alert(store, args.min_score)
+
+
+def cmd_refresh(args):
+    name = args.pack or settings.load()["pack"]
+    if not name:
+        raise ValueError("say which one, such as: dibs refresh --pack crm")
+    pack, store, started = packs.find(name), Store(), now().isoformat()
+    provider = args.ai_provider if args.ai_provider != "auto" else settings.load()["provider"]
+    client = judge.make_client(provider) if provider != "free" else None
+    last = store.last_runs().get(pack["name"])
+    since = datetime.fromisoformat(last["started_at"]).timestamp() if last else None
+    got, error = None, ""
+    try:
+        with console.status("Refreshing") as status:
+            got = hunt.refresh(pack, store, client, settings.key("serper"), lambda step=None, **k: step and status.update(step), since=since)
+    except judge.JudgeError as e:
+        error = str(e)
+        raise
+    finally:
+        store.log(pack["name"], "refresh", started, got, error)
+    for p in got["problems"]:
+        console.print(f"[yellow]Note: {clean(p)}[/]", highlight=False)
+    for row in [r for r in store.leads(limit=5000) if r["pack"] == pack["name"] and r["found_at"] >= started][:20]:
+        card(row)
+    console.print(f"{got['swept']} posts found, [bold]{got['leads']} new {'person' if got['leads'] == 1 else 'people'}[/], {got['searches']} search credits used.")
+    alert(store, args.min_score)
+
+
+def sweep(args, pack, store, ai, client):
     while True:
         with console.status(f"Sweeping for people who need: {pack['sells']}"):
             posts, problems = hunt.collect(pack, time.time() - args.days * 86400)
+            more, trouble = hunt.collect_web(pack, args.days, settings.key("serper"))
+            posts, problems = posts + more, problems + trouble
             saved, judged = hunt.triage(posts, pack, store, ai, client)
         for p in problems:
             console.print(f"[yellow]Skipped {clean(p)}[/]", highlight=False)
@@ -189,7 +246,7 @@ def main(argv=None):
     def scoring_args(p):
         p.add_argument("--pack", default="b2b-data-india", help="bundled pack name or path to your own .json")
         mode = p.add_mutually_exclusive_group()
-        mode.add_argument("--ai", nargs="?", const="auto", choices=["auto", "deepseek", "claude"], help="also check posts with AI, using your own account")
+        mode.add_argument("--ai", nargs="?", const="auto", choices=["auto", "gemini", "deepseek", "claude"], help="also check posts with AI, using your own account")
         mode.add_argument("--no-ai", dest="ai", action="store_false", help="free rules only (this is the default)")
         p.set_defaults(ai=False)
         p.add_argument("--min-score", type=int, default=60, help="lowest score sent to Slack")
@@ -198,6 +255,14 @@ def main(argv=None):
     p.add_argument("--port", type=int, default=4747)
     p.add_argument("--demo", action="store_true", help="made-up leads in a throwaway folder")
     p.add_argument("--no-open", action="store_true", help="do not open a browser")
+    p = add("find", cmd_find, "type a company, get the people asking for what it sells")
+    p.add_argument("company", help="a company name or website")
+    p.add_argument("--ai", dest="ai_provider", choices=["auto", "gemini", "deepseek", "claude"], default="auto", help="which AI to use")
+    p.add_argument("--min-score", type=int, default=60, help="lowest score sent to Slack")
+    p = add("refresh", cmd_refresh, "who is new since last time (run it once a day)")
+    p.add_argument("--pack", help="which company or market; the one open in the app if left out")
+    p.add_argument("--ai", dest="ai_provider", choices=["auto", "gemini", "deepseek", "claude"], default="auto", help="which AI to use")
+    p.add_argument("--min-score", type=int, default=60, help="lowest score sent to Slack")
     p = add("hunt", cmd_hunt, "search open sites for buyers")
     scoring_args(p)
     p.add_argument("--days", type=float, default=7)

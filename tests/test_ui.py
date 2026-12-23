@@ -8,7 +8,7 @@ import urllib.error
 import pytest
 
 from dibs import hunt, judge, packs, server, settings
-from dibs.deepseek import DeepSeek, DeepSeekError
+from dibs.clients import AIError, DeepSeek, Gemini
 from dibs.store import Store
 
 KEY = "sk-test-0123456789abcdef"
@@ -51,7 +51,7 @@ def test_deepseek_request_and_answer():
     assert "json" in body["messages"][0]["content"] and body["messages"][1]["content"].count("</post>") == 2
 
 
-@pytest.mark.parametrize("bad", [reply("   "), reply("not json"), reply("[1]"), {"odd": 1}, 503])
+@pytest.mark.parametrize("bad", [reply("   "), reply("not json"), reply("[1]"), {"odd": 1}])
 def test_deepseek_retries_once_then_gives_up(bad):
     assert judge.judge_many([ASK], client(bad, items("work"))[0])[0].label == "work"
     c, web = client(bad, bad)
@@ -60,10 +60,37 @@ def test_deepseek_retries_once_then_gives_up(bad):
     assert len(web.sent) == 2
 
 
+def test_busy_server_gets_several_tries():
+    assert judge.judge_many([ASK], client(503, 503, 503, 503, items("work"))[0])[0].label == "work"
+    c, web = client(*[503] * 6)
+    with pytest.raises(AIError, match="too busy"):
+        c.ask("s", "u")
+    assert len(web.sent) == 6
+
+
+@pytest.mark.parametrize("quota,tries", [("PerMinute", 2), ("PerDay", 1)])
+def test_waits_out_a_minute_limit_but_not_a_daily_one(quota, tries):
+    sent, slept = [], []
+
+    def opener(req, timeout):
+        sent.append(req)
+        if len(sent) == 1:
+            body = json.dumps({"error": {"details": [{"quotaId": quota}, {"retryDelay": "21s"}]}}).encode()
+            raise urllib.error.HTTPError(req.full_url, 429, "", {}, io.BytesIO(body))
+        return io.BytesIO(json.dumps({"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "{}"}]}}]}).encode())
+    c = Gemini("k", opener, slept.append)
+    if tries == 1:
+        with pytest.raises(AIError, match="rate limit"):
+            c.ask("s", "u")
+    else:
+        assert c.ask("s", "u") == {} and slept == [22]
+    assert len(sent) == tries
+
+
 @pytest.mark.parametrize("code,word", [(401, "key"), (402, "balance"), (429, "rate limit")])
 def test_deepseek_errors_are_plain_and_not_retried(code, word):
     c, web = client(code)
-    with pytest.raises(DeepSeekError, match=word):
+    with pytest.raises(AIError, match=word):
         c.ask("s", "u")
     assert len(web.sent) == 1
 
@@ -164,7 +191,7 @@ def test_hunt_in_the_background(app, monkeypatch):
     monkeypatch.setattr(hunt, "collect", lambda *a: ([post()], ["bluesky: HTTP 500"]))
     assert app("/api/hunt", {"pack": "crm", "days": 7})[0] == 200
     job = wait(app)
-    assert job["result"] == {"swept": 1, "judged": 1, "leads": 1, "problems": ["bluesky: HTTP 500"]} and not job["error"]
+    assert job["result"] == {"swept": 1, "leads": 1, "problems": ["bluesky: HTTP 500"]} and not job["error"]
 
 
 def test_failed_ai_is_reported_and_loses_nothing(app, monkeypatch):
@@ -194,7 +221,7 @@ def test_draft_and_pack_suggestion(app, monkeypatch):
 def test_demo_is_separate_and_cannot_hunt():
     server.fill_demo()
     store = Store()
-    assert len(store.leads()) == 5 and len(store.leads("claimed")) == 1
+    assert len(store.leads()) == 8 and len(store.leads("claimed")) == 1
     store.close()
     with pytest.raises(ValueError, match="demo"):
         server.Api(True).hunt(None, {"pack": "crm"})
@@ -204,3 +231,35 @@ def test_landing_page_uses_the_same_hero():
     from pathlib import Path
     root = Path(__file__).parents[1]
     assert (root / "docs/hero.js").read_text() == (root / "src/dibs/web/hero.js").read_text()
+
+
+def gemini(*answers):
+    web = FakeWeb(*answers)
+    return Gemini(KEY, web, lambda s: None), web
+
+
+def g_reply(text, finish="STOP"):
+    return {"candidates": [{"content": {"parts": [{"text": "hmm", "thought": True}, {"text": text}]}, "finishReason": finish}], "usageMetadata": {"totalTokenCount": 9}}
+
+
+def test_gemini_request_and_answer():
+    c, web = gemini(g_reply('{"items": [{"n": 0, "label": "work", "wants": "a CRM", "must_haves": []}]}'))
+    assert judge.judge_many([ASK], c)[0].label == "work" and c.tokens == 9
+    req, body = web.sent[0]
+    assert req.full_url.endswith("/models/gemini-3.5-flash-lite:generateContent") and KEY not in req.full_url and req.get_header("X-goog-api-key") == KEY
+    assert body["generationConfig"]["responseMimeType"] == "application/json" and "json" in body["systemInstruction"]["parts"][0]["text"]
+
+
+@pytest.mark.parametrize("bad,word", [(429, "resets every day"), (403, "rejected the key"), (g_reply("{}", "MAX_TOKENS"), "stopped early"), ({"promptFeedback": {"blockReason": "SAFETY"}}, "refused")])
+def test_gemini_problems_are_plain_and_not_retried(bad, word):
+    c, web = gemini(bad)
+    with pytest.raises(judge.JudgeError, match=word):
+        judge.judge_many([ASK], c)
+    assert len(web.sent) == 1
+
+
+def test_gemini_key_is_saved_and_hidden(app):
+    assert app("/api/settings", {"provider": "gemini", "gemini_key": KEY})[0] == 200
+    _, state, _ = app("/api/state")
+    assert state["ready"]["gemini"] and not state["ready"]["deepseek"] and KEY not in json.dumps(state)
+    assert isinstance(judge.make_client(), Gemini)

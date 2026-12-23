@@ -34,5 +34,23 @@
     "\"looking for an agency\"",
     "\"recommend an agency\"",
     "\"looking for a freelancer\""
+  ],
+  "rivals": [
+    "Upwork",
+    "Fiverr",
+    "Toptal",
+    "Clutch"
+  ],
+  "nouns": [
+    "marketing agency",
+    "web designer",
+    "web developer",
+    "SEO agency",
+    "freelance designer",
+    "development agency",
+    "video editor",
+    "copywriter",
+    "branding agency",
+    "ads agency"
   ]
 }

@@ -63,5 +63,27 @@
     "\"recommend\" \"B2B data\"",
     "\"alternative to Apollo\"",
     "\"alternative to ZoomInfo\""
+  ],
+  "rivals": [
+    "Apollo",
+    "ZoomInfo",
+    "Lusha",
+    "Cognism",
+    "RocketReach",
+    "Clay",
+    "People Data Labs",
+    "ContactOut"
+  ],
+  "nouns": [
+    "data vendor",
+    "B2B data",
+    "data provider",
+    "lead database",
+    "email list",
+    "lead list",
+    "contact data",
+    "email finder",
+    "B2B leads",
+    "data enrichment"
   ]
 }

@@ -38,5 +38,27 @@
   "patrol": [
     "\"alternative to Jira\"",
     "\"looking for a tool\" \"our team\""
+  ],
+  "rivals": [
+    "Jira",
+    "Asana",
+    "Monday.com",
+    "ClickUp",
+    "Trello",
+    "Notion",
+    "Zendesk",
+    "Freshdesk"
+  ],
+  "nouns": [
+    "project management tool",
+    "project management software",
+    "task management",
+    "help desk",
+    "ticketing system",
+    "team collaboration",
+    "issue tracker",
+    "internal tools",
+    "knowledge base",
+    "time tracking"
   ]
 }

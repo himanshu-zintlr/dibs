@@ -26,5 +26,27 @@
   "patrol": [
     "\"alternative to Mailchimp\"",
     "\"looking for\" \"email marketing tool\""
+  ],
+  "rivals": [
+    "Mailchimp",
+    "Klaviyo",
+    "Brevo",
+    "Kit",
+    "MailerLite",
+    "ActiveCampaign",
+    "Constant Contact",
+    "Beehiiv"
+  ],
+  "nouns": [
+    "email marketing",
+    "email marketing tool",
+    "newsletter tool",
+    "newsletter platform",
+    "bulk email",
+    "email platform",
+    "email automation",
+    "email service provider",
+    "cold email tool",
+    "email campaigns"
   ]
 }
