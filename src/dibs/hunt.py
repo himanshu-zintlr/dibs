@@ -36,7 +36,8 @@ def triage(posts, pack, store, use_ai=True, client=None, force=False):
     for post, ai in zip(fresh, answers):
         if use_ai and ai is None:
             continue  # the AI skipped it: leave it unseen so the next hunt asks again
-        keep = ai.label == "work" if use_ai else intent.judge(post.text).buyer
+        # A person picked every forced (pasted) post, so the free rules do not overrule them.
+        keep = ai.label == "work" if use_ai else force or intent.judge(post.text).buyer
         if keep:
             total, why = scoring.score(post, pack, ai)
             saved.append(store.add(post, pack["name"], total, why, ai))

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>dibs</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header id="bar">
+  <a class="logo" href="#/radar"><img src="/icon.svg" alt="" width="22" height="22">dibs</a>
+  <nav id="nav" aria-label="Main">
+    <a href="#/radar">Radar</a><a href="#/patrol">Patrol</a><a href="#/packs">Packs</a><a href="#/score">Scoreboard</a><a href="#/settings">Settings</a>
+  </nav>
+  <button id="hunt" class="pill go" type="button"><span>Hunt now</span><i aria-hidden="true"></i></button>
+</header>
+<p id="note" hidden></p>
+<main id="main" tabindex="-1"></main>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

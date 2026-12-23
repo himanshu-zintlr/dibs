@@ -45,16 +45,16 @@ def card(row):
 
 
 def use_ai(args):
-    if args.no_ai:
-        console.print("[yellow]Rules only.[/] In our test, about 4 in 10 of these alerts were wrong.")
-        return False
-    return True
+    if not args.ai and args.cmd == "hunt":
+        console.print("[dim]Free rules: no key, no cost. In our test about 4 in 10 of these alerts were wrong, so read before you reply.[/]")
+    args.ai_provider = None if args.ai in (True, "auto") else args.ai
+    return bool(args.ai)
 
 
 def cmd_hunt(args):
     pack, store = packs.find(args.pack), Store()
     ai = use_ai(args)
-    client = judge.make_client() if ai else None
+    client = judge.make_client(args.ai_provider) if ai else None
     while True:
         with console.status(f"Sweeping for people who need: {pack['sells']}"):
             posts, problems = hunt.collect(pack, time.time() - args.days * 86400)
@@ -110,7 +110,7 @@ def cmd_add(args):
     created = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - args.hours_ago * 3600))
     post = Post("paste:" + hashlib.sha256(" ".join(text.split()).encode()).hexdigest()[:16], args.source, args.url, "", text, created, args.replies)
     ai = use_ai(args)
-    saved, _ = hunt.triage([post], pack, store, ai, force=True)
+    saved, _ = hunt.triage([post], pack, store, ai, judge.make_client(args.ai_provider) if ai else None, force=True)
     if saved:
         card(saved[0])
         alert(store, args.min_score)
@@ -168,6 +168,11 @@ def cmd_demo(args):
     demo.run(card, console)
 
 
+def cmd_ui(args):
+    from . import server
+    server.run(args.port, demo_mode=args.demo, open_browser=not args.no_open, say=lambda s: console.print(s, highlight=False))
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -183,9 +188,16 @@ def main(argv=None):
 
     def scoring_args(p):
         p.add_argument("--pack", default="b2b-data-india", help="bundled pack name or path to your own .json")
-        p.add_argument("--no-ai", action="store_true", help="free rules only; much noisier")
+        mode = p.add_mutually_exclusive_group()
+        mode.add_argument("--ai", nargs="?", const="auto", choices=["auto", "deepseek", "claude"], help="also check posts with AI, using your own account")
+        mode.add_argument("--no-ai", dest="ai", action="store_false", help="free rules only (this is the default)")
+        p.set_defaults(ai=False)
         p.add_argument("--min-score", type=int, default=60, help="lowest score sent to Slack")
 
+    p = add("ui", cmd_ui, "open the dibs app in your browser")
+    p.add_argument("--port", type=int, default=4747)
+    p.add_argument("--demo", action="store_true", help="made-up leads in a throwaway folder")
+    p.add_argument("--no-open", action="store_true", help="do not open a browser")
     p = add("hunt", cmd_hunt, "search open sites for buyers")
     scoring_args(p)
     p.add_argument("--days", type=float, default=7)
@@ -213,7 +225,7 @@ def main(argv=None):
     try:
         args.fn(args)
     except judge.JudgeError as e:
-        console.print(Text(f"AI check unavailable: {e}\nSet it up, or add --no-ai for the free, noisier rules.", style="red"))
+        console.print(Text(f"AI check unavailable: {e}\nSet it up, or leave out --ai to use the free rules.", style="red"))
         return 2
     except (ValueError, OSError) as e:
         console.print(Text(str(e), style="red"))

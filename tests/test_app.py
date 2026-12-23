@@ -139,22 +139,41 @@ def test_cli_paste_claim_stats(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("DIBS_HOME", str(tmp_path))
     monkeypatch.delenv("DIBS_SLACK_WEBHOOK", raising=False)
     monkeypatch.setattr("sys.stdin", io.StringIO(ASK))
-    assert cli.main(["add", "--pack", "crm", "--no-ai", "--url", "https://example.com/p"]) == 0
+    assert cli.main(["add", "--pack", "crm", "--url", "https://example.com/p"]) == 0
     assert cli.main(["claim", "1"]) == 0
     assert cli.main(["stats"]) == 0
     assert cli.main(["claim", "99"]) == 1
-    assert cli.main(["hunt", "--pack", "nope", "--no-ai"]) == 1
+    assert cli.main(["hunt", "--pack", "nope"]) == 1
     out = capsys.readouterr().out
     assert "DIBS!" in out and "Dibs called: 1" in out
 
 
 def test_cli_explains_missing_ai(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("DIBS_HOME", str(tmp_path))
-    def none():
+    def none(provider=None):
         raise judge.JudgeError("no usable Anthropic credentials")
     monkeypatch.setattr(judge, "make_client", none)
-    assert cli.main(["hunt", "--pack", "crm"]) == 2
-    assert "--no-ai" in capsys.readouterr().out
+    assert cli.main(["hunt", "--pack", "crm", "--ai"]) == 2
+    assert "leave out --ai" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("flags", [[], ["--no-ai"]])
+def test_free_is_the_default_and_never_touches_the_ai(tmp_path, monkeypatch, flags):
+    monkeypatch.setenv("DIBS_HOME", str(tmp_path))
+    monkeypatch.delenv("DIBS_SLACK_WEBHOOK", raising=False)
+    def boom(*a, **k):
+        raise AssertionError("AI used in free mode")
+    monkeypatch.setattr(judge, "make_client", boom)
+    monkeypatch.setattr(judge, "judge_many", boom)
+    monkeypatch.setattr(hunt, "collect", lambda *a: ([post()], []))
+    assert cli.main(["hunt", "--pack", "crm", *flags]) == 0
+    assert len(Store().leads()) == 1
+
+
+def test_free_rules_keep_a_post_a_person_picked(store, crm):
+    odd = post("CRM pain again. Who has a contact?")
+    assert hunt.triage([odd], crm, store, use_ai=False)[0] == []
+    assert len(hunt.triage([odd], crm, store, use_ai=False, force=True)[0]) == 1
 
 
 def test_demo_runs_offline(capsys):

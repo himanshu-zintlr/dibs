@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS leads (
   n INTEGER PRIMARY KEY, id TEXT NOT NULL, pack TEXT NOT NULL, source TEXT, url TEXT, author TEXT, text TEXT,
   created_at TEXT, replies INTEGER, score INTEGER, why TEXT, wants TEXT, must_haves TEXT, ai INTEGER,
   found_at TEXT, status TEXT DEFAULT 'new', claimed_at TEXT, alerted INTEGER DEFAULT 0, UNIQUE(id, pack));
+CREATE TABLE IF NOT EXISTS drafts (n INTEGER PRIMARY KEY, reply TEXT, gaps TEXT);
 CREATE TABLE IF NOT EXISTS seen (id TEXT, pack TEXT, PRIMARY KEY(id, pack));
 """
 GRAVE_HOURS = 72
@@ -31,6 +32,16 @@ class Store:
         self.db = sqlite3.connect(str(path or home() / "dibs.db"))
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+
+    def close(self):
+        self.db.close()
+
+    def draft(self, n):
+        return self.db.execute("SELECT reply, gaps FROM drafts WHERE n=?", (n,)).fetchone()
+
+    def save_draft(self, n, reply, gaps):
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO drafts VALUES (?,?,?)", (n, reply, json.dumps(gaps)))
 
     def is_new(self, post_id, pack):
         return not self.db.execute("SELECT 1 FROM seen WHERE id=? AND pack=?", (post_id, pack)).fetchone()

@@ -3,6 +3,8 @@ import json
 import re
 from pathlib import Path
 
+from .store import home
+
 
 def load(path):
     pack = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -23,7 +25,35 @@ def fit(pack, text):
 
 def folders():
     here = Path(__file__).parent
-    return [p for p in (here / "_packs", here.parents[1] / "packs") if p.is_dir()]
+    return [p for p in (home() / "packs", here / "_packs", here.parents[1] / "packs") if p.is_dir()]
+
+
+def slug(name):
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40]
+
+
+def save(pack):
+    """Save the user's own pack in ~/.dibs/packs. Bundled packs are never overwritten."""
+    name = slug(str(pack.get("name", "")))
+    if not name:
+        raise ValueError("give the pack a name")
+    if name in {p.stem for folder in folders()[-2:] if folder != home() / "packs" for p in folder.glob("*.json")}:
+        raise ValueError(f"'{name}' is a built-in pack; pick another name")
+    clean = {"name": name, "sells": str(pack.get("sells", "")).strip()[:300], "facts": str(pack.get("facts", "")).strip()[:1500]}
+    for key in ("queries", "need", "boost", "exclude", "patrol"):
+        clean[key] = [t.strip()[:100] for t in pack.get(key) or [] if isinstance(t, str) and t.strip()][:40]
+    clean["queries"] = clean["queries"][:8]
+    for key, label in (("sells", "what you sell"), ("queries", "at least one search"), ("need", "at least one keyword")):
+        if not clean[key]:
+            raise ValueError(f"add {label}")
+    folder = home() / "packs"
+    folder.mkdir(exist_ok=True)
+    (folder / f"{name}.json").write_text(json.dumps(clean, indent=2, ensure_ascii=False), encoding="utf-8")
+    return clean
+
+
+def is_custom(name):
+    return available().get(name, Path()).parent == home() / "packs"
 
 
 def available():
