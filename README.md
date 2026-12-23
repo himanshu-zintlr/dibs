@@ -49,6 +49,7 @@ Everyone it keeps lands in a group:
 | **Has the problem** | They describe the problem you solve, but have not asked for a product |
 | **Worth a look** | They do the kind of work you help with |
 | **Asked earlier** | They asked more than a month ago and may have chosen by now (app only) |
+| **Probably not** | A second AI look thinks they are a seller, a guide or after something else. Nobody is deleted: press Keep if it got one wrong (app only) |
 
 To cover LinkedIn, Reddit, Quora, X and Facebook groups, add a Google search key in Settings or set `SERPER_API_KEY`. [Serper](https://serper.dev) gives 2,500 free searches with no card, and one full hunt uses up to 180. dibs reads the search results only and never opens those sites, so each lead starts as a short preview: open the post before you reply. With the key you can type a name instead of a website. Without it, dibs searches Hacker News, Bluesky and Stack Exchange, which is a trickle.
 
@@ -66,6 +67,8 @@ A refresh uses up to 30 Google searches, not 180, and spends them like this:
 2. **Open sites, free.** Hacker News, Bluesky and Stack Exchange.
 3. **New ideas.** AI reads how your real leads talk and writes up to 6 new searches. One that finds nobody in three tries is dropped.
 4. **The searches that work.** Each search has a track record. The best run most often, and the rest take turns. Each looks back far enough to cover the time since its last turn.
+
+With the AI off, the daily check skips Google, because most unread Google results are wrong. People found while it was off are checked at the next refresh once it is on.
 
 Want more than what is new? **Dig deeper** goes further back for about 50 more people.
 
@@ -147,6 +150,14 @@ We tested on 260 posts from all years that the filter had not been tuned on, abo
 | Free rules (default) | 32 of 52 (62%) | 32 of 51 |
 
 Please read that with care. The posts were labelled by an AI (Claude), not by people, and judged by a smaller Claude model. The shipped version asks that model for a few extra fields, which was not part of the test. LinkedIn posts were not in the test at all, neither were Google results or these groups, and DeepSeek has not been measured yet. Details: [`eval/RESULTS.md`](eval/RESULTS.md).
+
+**The second look** was measured on real Google results for a B2B data product, labelled by an AI from the previews. It set aside 20 of 37 wrong leads that the first check had let through, and 2 of 37 good ones. Its wording was tuned on those same leads, so expect a little less.
+
+**Free rules on Google results** did badly: of 63 kept posts with a clear answer, 48 were wrong. Use AI for those.
+
+## Build your own
+
+[`BUILD_PROMPT.md`](BUILD_PROMPT.md) is one prompt that asks a coding agent to build a tool like this from nothing, with what we learned along the way.
 
 ## Privacy
 

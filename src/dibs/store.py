@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS leads (
   n INTEGER PRIMARY KEY, id TEXT NOT NULL, pack TEXT NOT NULL, source TEXT, url TEXT, author TEXT, text TEXT,
   created_at TEXT, replies INTEGER, score INTEGER, why TEXT, wants TEXT, must_haves TEXT, ai INTEGER,
   found_at TEXT, status TEXT DEFAULT 'new', claimed_at TEXT, alerted INTEGER DEFAULT 0,
-  stage TEXT DEFAULT 'asking', fit TEXT DEFAULT '', within TEXT DEFAULT '', UNIQUE(id, pack));
+  stage TEXT DEFAULT 'asking', fit TEXT DEFAULT '', within TEXT DEFAULT '', doubt TEXT, UNIQUE(id, pack));
 CREATE TABLE IF NOT EXISTS drafts (n INTEGER PRIMARY KEY, reply TEXT, gaps TEXT);
 CREATE TABLE IF NOT EXISTS seen (id TEXT, pack TEXT, PRIMARY KEY(id, pack));
 CREATE TABLE IF NOT EXISTS searches (
@@ -50,6 +50,9 @@ class Store:
                     self.db.execute("ALTER TABLE leads ADD COLUMN " + column)
                 self.db.execute("DELETE FROM seen WHERE id LIKE 'web:%'")  # sort these again, now that there are groups
 
+        if "doubt" not in {r["name"] for r in self.db.execute("PRAGMA table_info(leads)")}:  # empty: not checked twice yet, '': fine, words: why it is doubtful
+            with self.db:
+                self.db.execute("ALTER TABLE leads ADD COLUMN doubt TEXT")
         if not self.db.execute("SELECT 1 FROM sqlite_master WHERE name='runs'").fetchone():  # start the library with what is already here
             self.db.executescript("BEGIN;" + LIBRARY + "INSERT OR IGNORE INTO posts SELECT id, source, url, author, text, created_at, replies, within, found_at FROM leads;"
                                   "INSERT INTO runs (pack, kind, started_at, swept, leads, searches, error) SELECT pack, 'deep', max(found_at), 0, 0, 0, '' FROM leads GROUP BY pack; COMMIT;")
@@ -94,7 +97,7 @@ class Store:
         """What good and bad leads look like for this pack: replied to first, then people asking."""
         def texts(where, limit):
             return [r["text"] for r in self.db.execute(f"SELECT text FROM leads WHERE pack=? AND {where} LIMIT {limit}", (pack,))]
-        return texts("status!='dropped' AND stage!='maybe' ORDER BY status='claimed' DESC, stage='asking' DESC, n DESC", 30), texts("status='dropped' ORDER BY n DESC", 12)
+        return texts("status!='dropped' AND stage!='maybe' AND COALESCE(doubt,'')='' ORDER BY status='claimed' DESC, stage='asking' DESC, n DESC", 30), texts("status='dropped' ORDER BY n DESC", 12)
 
     def log(self, pack, kind, started_at, result=None, error=""):
         r = result or {}
@@ -127,7 +130,7 @@ class Store:
             self.db.execute(
                 "INSERT INTO leads (id,pack,source,url,author,text,created_at,replies,score,why,wants,must_haves,ai,found_at,stage,fit,within)"
                 " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id, pack) DO UPDATE SET score=excluded.score, why=excluded.why, wants=excluded.wants,"
-                " must_haves=excluded.must_haves, stage=excluded.stage, fit=excluded.fit, within=excluded.within WHERE status='new'",
+                " must_haves=excluded.must_haves, stage=excluded.stage, fit=excluded.fit, within=excluded.within, ai=excluded.ai WHERE status='new'",
                 (post.id, pack, post.source, post.url, post.author, post.text, post.created_at, post.replies, score, json.dumps(why),
                  ai.wants if ai else "", json.dumps(ai.must_haves if ai else []), int(bool(ai)), now().isoformat(),
                  STAGES.get(getattr(ai, "label", "work"), "asking") if ai else "maybe", getattr(ai, "reason", "") or "", post.within))
@@ -139,11 +142,25 @@ class Store:
     def get(self, n):
         return self.db.execute("SELECT * FROM leads WHERE n=?", (n,)).fetchone()
 
+    def doubt(self, n, why):
+        """Set someone aside with a reason, or clear them with "". Nobody is ever deleted by the second look."""
+        with self.db:
+            return self.db.execute("UPDATE leads SET doubt=? WHERE n=? AND status='new'", (why, n)).rowcount
+
+    def unchecked(self, pack, limit=200):
+        return self.db.execute("SELECT * FROM leads WHERE pack=? AND status='new' AND doubt IS NULL AND id NOT LIKE 'paste:%' ORDER BY n DESC LIMIT ?", (pack, limit)).fetchall()
+
+    def doubted(self):
+        return self.db.execute("SELECT * FROM leads WHERE status='new' AND doubt>'' ORDER BY n DESC LIMIT 1000").fetchall()
+
+    def found_since(self, pack, when):
+        return {r["id"] for r in self.db.execute("SELECT id FROM leads WHERE pack=? AND found_at>=? AND status!='dropped' AND COALESCE(doubt,'')=''", (pack, when))}
+
     def leads(self, status="new", limit=20):
-        return self.db.execute("SELECT * FROM leads WHERE status=? ORDER BY score DESC, created_at DESC LIMIT ?", (status, limit)).fetchall()
+        return self.db.execute("SELECT * FROM leads WHERE status=? AND COALESCE(doubt,'')='' ORDER BY score DESC, created_at DESC LIMIT ?", (status, limit)).fetchall()
 
     def count(self, pack):
-        return self.db.execute("SELECT COUNT(*) FROM leads WHERE pack=? AND status!='dropped'", (pack,)).fetchone()[0]
+        return self.db.execute("SELECT COUNT(*) FROM leads WHERE pack=? AND status!='dropped' AND COALESCE(doubt,'')=''", (pack,)).fetchone()[0]
 
     def drop_missing(self, post_id, pack):
         """The AI looked again and changed its mind: remove the lead unless the user already acted on it."""
@@ -156,7 +173,7 @@ class Store:
                                    (status, now().isoformat() if status == "claimed" else None, n)).rowcount
 
     def unalerted(self, minimum):
-        return self.db.execute("SELECT * FROM leads WHERE alerted=0 AND status='new' AND score>=? ORDER BY score DESC", (minimum,)).fetchall()
+        return self.db.execute("SELECT * FROM leads WHERE alerted=0 AND status='new' AND COALESCE(doubt,'')='' AND score>=? ORDER BY score DESC", (minimum,)).fetchall()
 
     def mark_alerted(self, n):
         with self.db:
@@ -164,7 +181,7 @@ class Store:
 
     def graveyard(self):
         cutoff = (now() - timedelta(hours=GRAVE_HOURS)).isoformat()
-        return self.db.execute("SELECT * FROM leads WHERE status='new' AND found_at<? ORDER BY score DESC", (cutoff,)).fetchall()
+        return self.db.execute("SELECT * FROM leads WHERE status='new' AND COALESCE(doubt,'')='' AND found_at<? ORDER BY score DESC", (cutoff,)).fetchall()
 
     def stats(self):
         rows = self.db.execute("SELECT found_at, claimed_at FROM leads WHERE status='claimed'").fetchall()

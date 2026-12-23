@@ -159,5 +159,26 @@ def judge_many(texts, client=None, sells=""):
     return out
 
 
+def second_look(texts, client, sells):
+    """For posts already kept: "" if the person looks real, else why not. None if the AI skipped it."""
+    out = []
+    for start in range(0, len(texts), BATCH):
+        chunk = texts[start:start + BATCH]
+        posts = fence("product", sells) + "\n\n" + "\n\n".join(fence("post", t, f' n="{i}"') for i, t in enumerate(chunk))
+        if isinstance(client, KeyClient):
+            items = _keyed(client, prompt("doubt_prompt.md"), posts).get("items")
+        else:
+            items = [i.model_dump() for i in _claude(client, prompt("doubt_prompt.md"), posts, _doubts()).items]
+        got = {i["n"]: i for i in items or [] if isinstance(i, dict) and type(i.get("n")) is int and type(i.get("keep")) is bool} if isinstance(items, list) else {}
+        out += [None if i not in got else "" if got[i]["keep"] else (str(got[i].get("doubt") or "").strip() or "This does not look like a buyer.")[:200] for i in range(len(chunk))]
+    return out
+
+
+def _doubts():
+    from pydantic import create_model
+    item = create_model("Doubt", n=(int, ...), speaker=(str, ...), data=(str, ...), topic=(str, ...), keep=(bool, ...), doubt=(str, ...))
+    return create_model("Doubts", items=(list[item], ...))
+
+
 def has_claude():
     return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))

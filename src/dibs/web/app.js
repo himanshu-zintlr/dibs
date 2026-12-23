@@ -49,11 +49,12 @@ const ago = d => { if (!d) return 'date unknown'; const m = mins(d); return m < 
 const pack = () => S.packs.find(p => p.name === S.pack) || S.packs[0];
 const packLabel = p => p.company || p.sells;
 const mine = () => S.leads.filter(l => l.pack === pack().name);
-const fresh = () => mine().filter(l => l.status === 'new');
+const waiting = l => l.status === 'new' && !l.doubt;
+const fresh = () => mine().filter(waiting);
 const when = l => l.created_at ? ago(l.created_at) : l.within ? 'in the last ' + l.within : 'date unknown';
 // An old ask is not an ask for today, so those get their own group.
 const old = l => l.created_at ? mins(l.created_at) > 45000 : l.within === 'year' || !!l.within && mins(l.found_at) > 45000;
-const group = l => l.status === 'claimed' ? 'claimed' : l.stage === 'asking' && old(l) ? 'earlier' : l.stage;
+const group = l => l.status === 'claimed' ? 'claimed' : l.doubt ? 'doubt' : l.stage === 'asking' && old(l) ? 'earlier' : l.stage;
 // The groups, in plain words. This is what replaced the scores.
 const STAGES = {
   asking: { name: 'Asking now', help: 'They want something like this today. Reply to these first.' },
@@ -61,12 +62,13 @@ const STAGES = {
   maybe: { name: 'Worth a look', help: 'They do the kind of work you help with. A useful reply could start a conversation.' },
   earlier: { name: 'Asked earlier', help: 'They asked more than a month ago and may have chosen by now. Ask how it went, or check their latest posts first.' },
   claimed: { name: 'Replied', help: 'People you have already replied to.' },
+  doubt: { name: 'Probably not', help: 'A second look says these are not buyers. If it got one wrong, press Keep.' },
 };
 const hasAI = () => S.provider !== 'free';
 const people = n => `${n} ${n === 1 ? 'person' : 'people'}`;
 const lastRun = name => S.runs[name];
 // New means: found by the latest refresh.
-const isNew = l => { const r = lastRun(l.pack); return l.status === 'new' && r?.kind === 'refresh' && l.found_at >= r.started_at; };
+const isNew = l => { const r = lastRun(l.pack); return waiting(l) && r?.kind === 'refresh' && l.found_at >= r.started_at; };
 const newOnes = () => mine().filter(isNew);
 const isDaily = name => S.daily.includes(name);
 const looked = name => { const r = lastRun(name); return r ? 'Last checked ' + ago(r.started_at).replace(/^0m ago$/, 'just now') : 'Not checked yet'; };
@@ -122,6 +124,15 @@ function render() {
 
 function heroPage(...say) { return h('section', { class: 'hero' }, h('canvas', { 'aria-hidden': 'true' }), h('div', { class: 'say' }, say)); }
 
+// The most costly mistake is hunting Google with the AI off, so say it where it matters and fix it in one press.
+function aiOff() {
+  const v = ['gemini', 'deepseek', 'claude'].find(p => S.ready[p]);
+  if (hasAI() || S.demo) return null;
+  const raw = S.pack && fresh().some(l => !l.ai);
+  return h('section', { class: 'card warn' }, h('h3', {}, 'AI is off'), h('p', {}, 'Without it, most people found through Google are wrong: job ads, sellers and other topics. The daily check also skips Google until AI is on.'),
+    h('div', { class: 'acts' }, v ? pill(`Turn on ${AIS[v].name}${raw ? ' and check this list' : ''}`, act(async () => { await api('settings', { provider: v }); S = await api('state'); raw ? await renew(pack().name)() : render(); }), true) : h('a', { class: 'pill', href: '#/settings' }, 'Open Settings')));
+}
+
 /* Find: type a company, watch it work */
 function find() {
   if (S.job.running) return hunting();
@@ -130,18 +141,18 @@ function find() {
   const missing = !hasAI() ? 'First, add an AI key. Gemini has a free plan.' : !S.ready.serper ? 'To search LinkedIn, Reddit, Quora, X and Facebook groups, add a free search key first.' : '';
   const used = p => p.custom || lastRun(p.name), ready = S.packs.filter(used), rest = S.packs.filter(p => !used(p));
   const open = p => act(async () => { await api('settings', { pack: p.name }); tab = from = query = ''; pick = null; onlyNew = false; await refresh(); location.hash = '#/leads'; });
-  const mineCard = p => { const n = S.leads.filter(l => l.pack === p.name && l.status === 'new').length, fresh = S.leads.filter(l => l.pack === p.name && isNew(l)).length;
+  const mineCard = p => { const n = S.leads.filter(l => l.pack === p.name && waiting(l)).length, fresh = S.leads.filter(l => l.pack === p.name && isNew(l)).length;
     return h('section', { class: 'card company' }, h('div', {}, h('h3', {}, packLabel(p)), h('p', { class: 'dim small' }, p.company ? p.sells : 'Ready-made')),
       h('p', {}, people(n) + ' waiting', fresh > 0 && h('span', { class: 'tag asking' }, fresh + ' new')), h('p', { class: 'dim small' }, looked(p.name)),
       h('div', { class: 'acts' }, pill('See them', open(p)), pill('Refresh', renew(p.name)), daily(p.name))); };
-  const card = p => { const n = S.leads.filter(l => l.pack === p.name && l.status === 'new').length;
+  const card = p => { const n = S.leads.filter(l => l.pack === p.name && waiting(l)).length;
     return h('button', { type: 'button', class: 'pick', onclick: open(p) }, h('h3', {}, packLabel(p)), h('span', { class: 'dim small' }, p.company ? p.sells : 'Ready-made'), h('span', { class: 'small' }, n ? `${n} ${n === 1 ? 'person' : 'people'} waiting` : 'Not searched yet')); };
   return h('div', {}, heroPage(
     h('h1', {}, 'Who needs what you sell?'),
     h('p', { class: 'lead' }, 'Type a company. dibs finds people online who are asking for what it sells.'), box,
     h('div', { class: 'acts' }, go, missing && h('a', { class: 'pill', href: '#/settings' }, 'Open Settings')),
     h('p', { class: 'dim small' }, missing || `Aims for ${S.goal} people. Takes a few minutes and uses up to ${S.most_searches} Google searches.${S.credits == null ? '' : ` You have ${S.credits.toLocaleString('en')} left.`}`)),
-    h('div', { class: 'page' }, ready.length > 0 && h('h2', {}, 'Your companies'), ready.length > 0 && h('div', { class: 'grid' }, ready.map(mineCard)),
+    h('div', { class: 'page' }, aiOff(), ready.length > 0 && h('h2', {}, 'Your companies'), ready.length > 0 && h('div', { class: 'grid' }, ready.map(mineCard)),
       h('h2', {}, 'Or pick a market'), h('div', { class: 'grid' }, rest.map(card)), h('div', { class: 'acts' }, h('a', { class: 'pill', href: '#/packs' }, 'See or edit the searches'))));
 }
 const PHASES = [['learn', 'Learn what they sell'], ['write', 'Write the searches'], ['library', 'Check posts dibs already has'], ['open', 'Search the open sites'], ['think', 'Think of new searches'], ['google', 'Search LinkedIn, Reddit and the rest'], ['search', 'Search every site'], ['read', 'Read each post and keep the real ones']];
@@ -199,7 +210,7 @@ function leads() {
     const n = all.filter(isNew).length, r = lastRun(pack().name);
     news.replaceChildren(h('p', {}, S.job.running ? 'Looking for more people now…' : n ? h('strong', {}, people(n) + (n === 1 ? ' is' : ' are') + ' new. ') : r?.kind === 'refresh' && !r.error ? 'Nobody new waiting. ' : '', h('span', { class: 'dim' }, looked(pack().name) + '.')),
       ...(n ? [h('button', { type: 'button', class: 'pill', 'aria-pressed': String(onlyNew), onclick: () => { onlyNew = !onlyNew; from = ''; pick = null; tab = firstTab(); fill(); } }, onlyNew ? 'Show everyone' : 'Show only new')] : []), daily(pack().name));
-    tabs.replaceChildren(...Object.entries(STAGES).map(([t, s]) => h('button', { type: 'button', class: t, 'aria-pressed': String(t === tab), onclick: () => { tab = t; from = ''; pick = null; fill(); } }, h('b', {}, String(all.filter(l => inTab(l, t)).length)), h('span', {}, s.name))));
+    tabs.replaceChildren(...Object.entries(STAGES).filter(([t]) => t !== 'doubt' || all.some(l => l.doubt)).map(([t, s]) => h('button', { type: 'button', class: t, 'aria-pressed': String(t === tab), onclick: () => { tab = t; from = ''; pick = null; fill(); } }, h('b', {}, String(all.filter(l => inTab(l, t)).length)), h('span', {}, s.name))));
     help.textContent = STAGES[tab].help;
     const names = Object.entries(by).sort((a, b) => b[1] - a[1]);
     sites.replaceChildren(...(names.length > 1 ? [['', 'All sites', here.length], ...names.map(([s, n]) => [s, siteName(s), n])] : []).map(([s, name, n]) => h('button', { type: 'button', 'aria-pressed': String(s === from), onclick: () => { from = s; pick = null; fill(); } }, `${name} ${n}`)));
@@ -208,7 +219,7 @@ function leads() {
     const top = rows.scrollTop;
     rows.replaceChildren(...ls.map(l => h('button', { type: 'button', class: 'row ' + l.stage + (l.n === pick ? ' on' : ''), 'aria-current': l.n === pick ? 'true' : null,
       onclick: () => { pick = l.n; box.classList.add('open'); fill(); if (innerWidth <= 860) scrollTo(0, 0); } },
-      h('strong', {}, isNew(l) && !onlyNew && h('span', { class: 'dot' }, 'New'), title(l)), l.fit && h('span', { class: 'fit' }, l.fit), h('small', {}, `${siteName(l.source)} · ${when(l)}`))),
+      h('strong', {}, isNew(l) && !onlyNew && h('span', { class: 'dot' }, 'New'), title(l)), (l.doubt || l.fit) && h('span', { class: 'fit' }, l.doubt || l.fit), h('small', {}, `${siteName(l.source)} · ${when(l)}`))),
       ...(ls.length ? [] : [h('p', { class: 'dim card' }, query ? 'Nothing matches.' : tab === 'claimed' ? 'Reply to someone, then press I replied. They will show up here.' : 'Nobody in this group yet.')]));
     rows.scrollTop = top;
     const l = ls.find(x => x.n === pick);
@@ -218,7 +229,7 @@ function leads() {
   leads.fill = fill; fill();
   return h('div', { class: 'leads' }, h('header', { class: 'head' }, h('div', {}, switcher(), pack().company && h('p', { class: 'dim' }, pack().sells)),
     h('div', { class: 'acts' }, again, more, h('a', { class: 'pill', href: '#/packs' }, 'Edit searches'), h('a', { class: 'pill', href: '/api/export.csv', download: 'dibs-leads.csv' }, 'Download'))),
-    news, tabs, h('div', { class: 'under' }, help, search), sites, box);
+    aiOff(), news, tabs, h('div', { class: 'under' }, help, search), sites, box);
 }
 async function mark(l, status) {
   const before = l.status;
@@ -240,10 +251,10 @@ function show(l, box) {
     h('article', { class: 'glow ask ' + group(l) },
       h('div', {}, h('span', { class: 'tag' }, STAGES[group(l)].name), h('h1', {}, title(l)),
         h('p', { class: 'meta' }, `${siteName(l.source)}${l.author ? ' · ' + l.author : ''} · ${when(l)}${l.replies == null ? '' : ` · ${l.replies} ${l.replies === 1 ? 'reply' : 'replies'}`}`)),
-      h('footer', {}, open, done ? pill('Undo replied', act(() => mark(l, 'new'))) : [pill('I replied', act(() => mark(l, 'claimed'))), pill('Skip', act(() => mark(l, 'dropped')))])),
+      h('footer', {}, open, done ? pill('Undo replied', act(() => mark(l, 'new'))) : l.doubt ? pill('Keep', act(async () => { await api('keep', { n: l.n }); S = await api('state'); pick = null; leads.fill(); bar(); toast('Kept. Moved back to your list.'); })) : [pill('I replied', act(() => mark(l, 'claimed'))), pill('Skip', act(() => mark(l, 'dropped')))])),
     h('div', { class: 'two' },
       h('section', { class: 'card' }, h('h3', {}, 'What they wrote'), h('p', { class: 'post' }, l.text), l.replies == null && h('p', { class: 'dim small' }, 'This is a short preview. Open the post to read all of it.')),
-      h('section', { class: 'card' }, h('h3', {}, 'Why them'), h('p', {}, l.fit || (keywords ? `They mention ${keywords}. Not checked by AI, so read it first.` : 'Read the post and decide for yourself.')),
+      h('section', { class: 'card' }, h('h3', {}, l.doubt ? 'Why not' : 'Why them'), h('p', {}, l.doubt || l.fit || (keywords ? `They mention ${keywords}. Not checked by AI, so read it first.` : 'Read the post and decide for yourself.')),
         l.must_haves.length > 0 && h('div', { class: 'chips' }, l.must_haves.map(m => h('span', {}, m))))),
     reply(l),
     h('p', { class: 'dim small keys' }, h('kbd', {}, 'J'), ' ', h('kbd', {}, 'K'), ' next and previous   ', h('kbd', {}, 'O'), ' open   ', h('kbd', {}, 'R'), ' I replied   ', h('kbd', {}, 'S'), ' skip'),
@@ -329,7 +340,7 @@ function editor() {
 
 /* Scoreboard */
 function score() {
-  const s = S.stats, dead = S.leads.filter(l => l.status === 'new').filter(l => mins(l.found_at) > 72 * 60);
+  const s = S.stats, dead = S.leads.filter(waiting).filter(l => mins(l.found_at) > 72 * 60);
   const num = (n, label, hot) => h('div', { class: 'glow' + (hot ? '' : ' calm') }, h('b', {}, String(n)), h('span', {}, label));
   return h('div', { class: 'page' }, h('h1', {}, 'Scoreboard'), h('div', { class: 'nums' }, num(s.claimed, s.claimed === 1 ? 'person you replied to' : 'people you replied to', true), num(span(s.fastest), `fastest reply. Average: ${span(s.average)}`), num(s.streak, s.streak === 1 ? 'week in a row' : 'weeks in a row')),
     h('h2', {}, 'The graveyard'), h('p', { class: 'lead' }, 'People you did not reply to within three days.'),
@@ -349,7 +360,7 @@ function settings() {
   const auto = h('select', { id: 'auto', onchange: act(async () => { await api('settings', { auto_minutes: +auto.value }); S.auto_minutes = +auto.value; toast('Saved.'); }) }, [[0, 'Never'], [60, 'Every hour'], [360, 'Every 6 hours']].map(([v, t]) => h('option', { value: v }, t)));
   auto.value = S.auto_minutes;
   return h('div', { class: 'page' }, h('h1', {}, 'Settings'), h('h2', {}, 'Who checks the posts?'),
-    h('div', { class: 'grid' }, opt('free', 'Free rules', 'No key, no cost. In our test about 4 in 10 alerts were wrong.'), opt('gemini', 'Gemini (free plan)', 'Checks posts, drafts replies and builds packs, within a daily limit. In our test about 1 in 9 alerts were wrong. Can be slow when Google is busy, and Google may use what you send to improve its products.'), opt('deepseek', 'DeepSeek', 'Checks posts, drafts replies and builds packs. You pay DeepSeek for what you use. Accuracy not measured yet.'), opt('claude', 'Claude', 'Same jobs, with your Anthropic account. In our test about 1 in 7 alerts were wrong.')),
+    h('div', { class: 'grid' }, opt('free', 'Free rules', 'No key, no cost. In our test about 4 in 10 alerts were wrong, and on Google results most are.'), opt('gemini', 'Gemini (free plan)', 'Checks posts, drafts replies and builds packs, within a daily limit. In our test about 1 in 9 alerts were wrong. Can be slow when Google is busy, and Google may use what you send to improve its products.'), opt('deepseek', 'DeepSeek', 'Checks posts, drafts replies and builds packs. You pay DeepSeek for what you use. Accuracy not measured yet.'), opt('claude', 'Claude', 'Same jobs, with your Anthropic account. In our test about 1 in 7 alerts were wrong.')),
     keyed && h('section', { class: 'card' }, h('h3', {}, ai.name + ' key'),
       S.key_from_env.includes(S.provider) ? h('p', { class: 'dim' }, `Using the ${S.provider.toUpperCase()}_API_KEY set on this computer.`) : h('div', { class: 'acts' }, key, pill('Save key', act(async () => { if (!key.value.trim()) throw new Error('Paste a key first'); await api('settings', { [field]: key.value }); key.value = ''; await refresh(); toast('Saved on this computer.'); }), true), has && pill('Remove key', act(async () => { await api('settings', { [field]: '' }); await refresh(); toast('Removed.'); }))),
       h('p', { class: 'dim small' }, `The key is stored in a plain file in your .dibs folder and is only sent to ${ai.to}. Get one at ${ai.where}.`)),

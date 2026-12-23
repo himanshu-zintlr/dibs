@@ -160,6 +160,7 @@ def fake_google(monkeypatch, per_search=9):
 
 
 def judge_as(monkeypatch, label):
+    monkeypatch.setattr(judge, "second_look", lambda texts, client, sells: [""] * len(texts))
     monkeypatch.setattr(judge, "judge_many", lambda texts, client, sells="": [SimpleNamespace(label=label, wants="w", must_haves=[], reason="r") for _ in texts])
 
 

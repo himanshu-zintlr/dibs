@@ -20,6 +20,9 @@ class KeyClient:
         self.key, self.opener, self.sleep = key, opener, sleep
         self.tokens = 0
 
+    def vary(self, body):
+        body["temperature"] = .4
+
     def _explain(self, e):
         """Return a plain message, and how many seconds to wait before another try (None means give up)."""
         try:
@@ -41,9 +44,11 @@ class KeyClient:
     def ask(self, system, user, max_tokens=8000):
         url, headers, body = self.request(system, user, max_tokens)
         problem, bad_answers, asked = "", 0, 0
-        for wait in (0, *WAITS):  # a busy server gets every try, a bad answer only one more
-            if bad_answers > 1:
+        for wait in (0, *WAITS):  # a busy server gets every try, a bad answer only two more
+            if bad_answers > 2:
                 break
+            if bad_answers:
+                self.vary(body)  # the same question gets the same broken answer
             if wait:
                 self.sleep(max(wait, asked))
             try:
@@ -69,6 +74,8 @@ class KeyClient:
             except ValueError:
                 problem, bad_answers = f"{self.name} sent a blank or broken answer", bad_answers + 1
                 continue
+            if isinstance(answer, list) and answer and all(isinstance(a, dict) for a in answer):
+                answer = {"items": answer}  # sometimes the wrapper is left out
             if isinstance(answer, dict):
                 return answer
             problem, bad_answers = f"unreadable {self.name} answer", bad_answers + 1
@@ -97,6 +104,9 @@ class Gemini(KeyClient):
         return f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent", {"x-goog-api-key": self.key}, {
             "systemInstruction": {"parts": [{"text": system}]}, "contents": [{"role": "user", "parts": [{"text": user}]}],
             "generationConfig": {"temperature": 0, "maxOutputTokens": max_tokens, "responseMimeType": "application/json"}}
+
+    def vary(self, body):
+        body["generationConfig"]["temperature"] = .4
 
     def read(self, data):
         if (data.get("promptFeedback") or {}).get("blockReason"):

@@ -52,12 +52,17 @@ def test_deepseek_request_and_answer():
 
 
 @pytest.mark.parametrize("bad", [reply("   "), reply("not json"), reply("[1]"), {"odd": 1}])
-def test_deepseek_retries_once_then_gives_up(bad):
+def test_deepseek_retries_twice_then_gives_up(bad):
     assert judge.judge_many([ASK], client(bad, items("work"))[0])[0].label == "work"
-    c, web = client(bad, bad)
+    c, web = client(bad, bad, bad)
     with pytest.raises(judge.JudgeError):
         judge.judge_many([ASK], c)
-    assert len(web.sent) == 2
+    assert len(web.sent) == 3 and web.sent[2][1]["temperature"] > 0
+
+
+def test_an_answer_without_its_wrapper_still_counts():
+    bare = json.dumps([{"n": 0, "label": "work", "wants": "a CRM", "must_haves": [], "reason": "r"}])
+    assert judge.judge_many([ASK], client(reply(bare))[0])[0].label == "work"
 
 
 def test_busy_server_gets_several_tries():

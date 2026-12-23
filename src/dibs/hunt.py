@@ -5,6 +5,7 @@ from datetime import datetime
 
 from . import intent, judge, packs, scoring, scout
 from .sources import SOURCES, google
+from .models import Post
 from .store import STAGES, now
 
 GOAL = 100  # leads to aim for in a full hunt
@@ -68,6 +69,8 @@ def triage(posts, pack, store, use_ai=True, client=None, force=False, say=lambda
             if ai.label in STAGES if use_ai else force or intent.judge(post.text).buyer:
                 total, why = scoring.score(post, pack, ai)
                 saved.append(store.add(post, pack["name"], total, why, ai))
+                if force:
+                    store.doubt(saved[-1]["n"], "")  # a person picked it, so nothing second-guesses it
             elif use_ai:
                 store.drop_missing(post.id, pack["name"])
             if use_ai:  # rules-only rejects stay unseen, so turning AI on later can still find them
@@ -89,14 +92,59 @@ def triage(posts, pack, store, use_ai=True, client=None, force=False, say=lambda
                 keep(jobs[job], job.result())
             except judge.JudgeError as e:
                 failed.append(str(e))
-                if "too busy" not in str(e) or len(failed) > 2:
+                if not re.search("too busy|unreadable|broken answer", str(e)) or len(failed) > 2:
                     pool.shutdown(wait=False, cancel_futures=True)
                     raise
             read += len(jobs[job])
             say(read=read, of=len(fresh))
     if failed and problems is not None:
-        problems.append(f"the AI was busy, so {len(failed)} batches of posts are left for next time")
+        problems.append(f"the AI had trouble, so {len(failed)} batches of posts are left for next time")
     return saved, len(fresh)
+
+
+def check(pack, store, client, problems, say=lambda *a, **k: None, stop=lambda: False):
+    """A second look at everyone on the list who has not had one. Doubtful people are set aside with a reason, never deleted.
+    Leads saved while the AI was off get their first look here too."""
+    for ai in (0, 1):
+        _look([r for r in store.unchecked(pack["name"]) if r["ai"] == ai], pack, store, client, problems, say, stop)
+
+
+def _look(rows, pack, store, client, problems, say, stop):
+    done, tasks = 0, [rows[i:i + judge.BATCH] for i in range(0, len(rows), judge.BATCH)]
+
+    def ask(batch):
+        look = judge.judge_many if not batch[0]["ai"] else judge.second_look
+        return look([r["text"] for r in batch], client, pack["sells"])
+
+    if not rows or stop():
+        return
+    say("Taking a second look", read=0, of=len(rows))
+    with ThreadPoolExecutor(3) as pool:
+        jobs = {pool.submit(ask, b): b for b in tasks}
+        for job in as_completed(jobs):
+            if stop():
+                pool.shutdown(wait=False, cancel_futures=True)
+                break
+            try:
+                answers = job.result()
+            except judge.JudgeError as e:
+                problems.append("the AI had trouble with a second look, so some people wait for the next one")
+                if not re.search("too busy|unreadable|broken answer", str(e)):
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    break
+                continue
+            for row, a in zip(jobs[job], answers):
+                if a is None:
+                    continue
+                if isinstance(a, str):
+                    store.doubt(row["n"], a)
+                elif a.label in STAGES:
+                    post = Post(row["id"], row["source"], row["url"], row["author"], row["text"], row["created_at"], row["replies"], within=row["within"] or "")
+                    store.add(post, pack["name"], *scoring.score(post, pack, a), a)
+                else:
+                    store.doubt(row["n"], "The AI does not think they need this.")
+            done += len(jobs[job])
+            say(read=done, of=len(rows))
 
 
 def deep(pack, store, client, key, say=lambda *a, **k: None, stop=lambda: False, goal=GOAL):
@@ -113,8 +161,11 @@ def deep(pack, store, client, key, say=lambda *a, **k: None, stop=lambda: False,
         store.keep(posts)
         say("Reading what they wrote", phase="read", swept=swept, read=0, of=0)
         saved = triage(posts, pack, store, use_ai, client, say=say, stop=stop, problems=problems)[0]
-        new += sum(r["found_at"] >= began for r in saved)  # not the ones it only looked at again
-        return saved
+        if use_ai and saved:
+            check(pack, store, client, problems, say, stop)
+        found = store.found_since(pack["name"], began)  # not the ones it only looked at again, or set aside
+        new = len(found)
+        return [r for r in saved if r["id"] in found]
 
     def google_round(which, days, page, step):
         nonlocal spent, full
@@ -167,17 +218,22 @@ def reach(query, known):
 
 def refresh(pack, store, client, key, say=lambda *a, **k: None, stop=lambda: False, since=None):
     """Who is new since last time? Free places first, then a few well-chosen Google searches."""
-    use_ai, name, problems, swept, new, spent = client is not None, pack["name"], [], 0, 0, 0
+    use_ai, name, problems, swept, new, spent, began = client is not None, pack["name"], [], 0, 0, 0, now().isoformat()
 
     def sort(posts):
         nonlocal new
         posts = [p for p in posts if not store.has(p.id, name)]  # people already on the list stay as they are
         say("Reading what they wrote", swept=swept, read=0, of=0)
         saved = triage(posts, pack, store, use_ai, client, say=say, stop=stop, problems=problems)[0]
-        new += len(saved)
-        return saved
+        if use_ai and saved:
+            check(pack, store, client, problems, say, stop)
+        found = store.found_since(name, began)
+        new = len(found)
+        return [r for r in saved if r["id"] in found]
 
     say("Checking what dibs has already seen", phase="library")
+    if use_ai and store.unchecked(name):
+        check(pack, store, client, problems, say, stop)
     words = {**pack, "need": list(dict.fromkeys(pack["need"] + (pack.get("nouns") or [])))}
     sort([p for p in store.library(name) if packs.fit(words, p.text)][:SHELF])
 

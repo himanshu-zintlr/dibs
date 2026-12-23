@@ -3,7 +3,7 @@ import json
 import urllib.parse
 import urllib.request
 
-USER_AGENT = "dibs-radar/0.4.0"
+USER_AGENT = "dibs-radar/0.5.0"
 
 
 def get_json(base, params, timeout=20):

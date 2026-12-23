@@ -113,7 +113,7 @@ class Hunter:
             try:
                 name = None if self.state["running"] else self.due()
                 if name:
-                    self.start(name, kind="refresh")
+                    self.start(name, kind="refresh", web=settings.load()["provider"] != "free")  # unread Google results are mostly wrong, so do not pay for them unasked
                     continue
                 conf = settings.load()
                 every = conf["auto_minutes"]
@@ -125,7 +125,7 @@ class Hunter:
 
 def lead(row, store):
     draft = store.draft(row["n"])
-    out = {k: row[k] for k in ("n", "pack", "source", "author", "text", "created_at", "found_at", "claimed_at", "replies", "score", "wants", "status", "stage", "fit", "within")}
+    out = {k: row[k] for k in ("n", "pack", "source", "author", "text", "created_at", "found_at", "claimed_at", "replies", "score", "wants", "status", "stage", "fit", "within", "doubt")}
     return {**out, "url": row["url"] if (row["url"] or "").startswith("https://") else "", "ai": bool(row["ai"]), "why": json.loads(row["why"]),
             "must_haves": json.loads(row["must_haves"]), "draft": {"reply": draft["reply"], "gaps": json.loads(draft["gaps"])} if draft else None}
 
@@ -140,7 +140,7 @@ class Api:
         return {"version": __version__, "demo": self.demo, "provider": conf["provider"], "pack": conf["pack"], "auto_minutes": conf["auto_minutes"], "daily": conf["daily"], "runs": store.last_runs(), "credits": self.hunter.credits, "per_refresh": hunt.DAILY,
                 "ready": ready, "key_from_env": [p for p in settings.ENV if os.environ.get(settings.ENV[p])], "stats": store.stats(), "job": self.hunter.state,
                 "packs": sorted(({**p, "custom": packs.is_custom(p["name"])} for p in shown), key=lambda p: (not p["custom"], p["name"])),
-                "leads": [lead(r, store) for s in ("new", "claimed") for r in store.leads(s, 1000)], "goal": hunt.GOAL, "most_searches": hunt.MAX_SEARCHES}
+                "leads": [lead(r, store) for s in ("new", "claimed") for r in store.leads(s, 1000)] + [lead(r, store) for r in store.doubted()], "goal": hunt.GOAL, "most_searches": hunt.MAX_SEARCHES}
 
     # The open API: the same data for your own scripts and tools, on this computer only.
     def v1_leads(self, store, q):
@@ -198,6 +198,11 @@ class Api:
         if body["status"] not in ("new", "claimed", "dropped"):
             raise ValueError("unknown status")
         if not store.set_status(int(body["n"]), body["status"]):
+            raise ValueError("that lead is gone")
+        return {}
+
+    def keep(self, store, body):
+        if not store.doubt(int(body["n"]), ""):
             raise ValueError("that lead is gone")
         return {}
 
@@ -268,7 +273,7 @@ class Api:
         return judge.make_client(provider)
 
     GET = {"/api/state": state, "/api/patrol": patrol, "/api/v1/leads": v1_leads, "/api/v1/posts": v1_posts, "/api/v1/searches": v1_searches, "/api/v1/status": v1_status}
-    POST = {"/api/hunt": hunt, "/api/refresh": refresh, "/api/v1/refresh": refresh, "/api/daily": daily, "/api/find": find, "/api/stop": stop, "/api/status": status, "/api/add": add, "/api/draft": draft, "/api/suggest": suggest,
+    POST = {"/api/hunt": hunt, "/api/refresh": refresh, "/api/v1/refresh": refresh, "/api/daily": daily, "/api/find": find, "/api/stop": stop, "/api/status": status, "/api/keep": keep, "/api/add": add, "/api/draft": draft, "/api/suggest": suggest,
             "/api/pack": save_pack, "/api/settings": save_settings, "/api/test": test_ai}
 
 

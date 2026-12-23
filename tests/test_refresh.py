@@ -80,6 +80,41 @@ def test_refresh_never_touches_people_already_on_the_list(offline, monkeypatch):
     assert hunt.refresh(PACK, store, object(), "")["leads"] == 0 and store.has(post.id, "acme")
 
 
+def test_second_look_sets_aside_and_never_deletes(app, offline, monkeypatch):  # noqa: F811
+    store = Store()
+    monkeypatch.setattr(judge, "second_look", lambda texts, client, sells: ["They sell lists." if "written one" in t else "" for t in texts])
+    got = hunt.refresh({**PACK, "name": "crm"}, store, object(), KEY)
+    aside = store.doubted()
+    assert len(aside) == 1 and got["leads"] == store.count("crm") == got["searches"] - 1
+    assert store.searches("crm")['site:reddit.com "written one"']["leads"] == 0  # a search that finds sellers earns nothing
+    assert aside[0]["n"] not in {r["n"] for r in store.leads(limit=999)} and not store.unchecked("crm")
+    assert next(l for l in app("/api/state")[1]["leads"] if l["n"] == aside[0]["n"])["doubt"] == "They sell lists."
+    assert app("/api/keep", {"n": aside[0]["n"]})[0] == 200 and store.count("crm") == got["searches"] and not store.unchecked("crm")
+
+
+def test_leads_found_without_ai_get_checked_once_it_is_on(offline, monkeypatch):
+    store = Store()
+    for t in ("Which help desk is best?", "Hiring a help desk engineer"):
+        store.add(google.parse(hit(t)), "acme", 40, [])
+    monkeypatch.setattr(judge, "judge_many", lambda texts, c, sells="": [SimpleNamespace(label="no" if "Hiring" in t else "asking", wants="w", must_haves=[], reason="r") for t in texts])
+    hunt.refresh(PACK, store, object(), "")
+    assert [(r["stage"], r["ai"]) for r in store.leads()] == [("asking", 1)] and "Hiring" in store.doubted()[0]["text"] and not store.unchecked("acme")
+
+
+def test_second_look_trouble_leaves_people_where_they_are(offline, monkeypatch):
+    def busy(*a):
+        raise judge.JudgeError("Gemini is too busy right now")
+    monkeypatch.setattr(judge, "second_look", busy)
+    store = Store()
+    got = hunt.refresh(PACK, store, object(), KEY)
+    assert got["leads"] == store.count("acme") == len(store.unchecked("acme")) > 0 and "second look" in got["problems"][0]
+
+
+def test_second_look_reads_only_sane_answers():
+    c, _ = client(reply(json.dumps({"items": [{"n": 0, "keep": True, "doubt": "x"}, {"n": 1, "keep": False, "doubt": ""}, {"n": 2, "keep": "maybe"}, "odd"]})))
+    assert judge.second_look(["a", "b", "c", "d"], c, "x") == ["", "This does not look like a buyer.", None, None]
+
+
 def test_old_library_posts_are_not_called_recent():
     store = Store()
     store.keep([google.parse(hit("Help desk?"), within="month")])
@@ -148,6 +183,18 @@ def test_daily_switch_and_when_it_is_due(app):  # noqa: F811
         store.log("crm", "refresh", started, None, error)
         assert hunter.due() == due, (started, error)
     assert app("/api/daily", {"pack": "crm", "on": False})[0] == 200 and hunter.due() is None
+
+
+def test_daily_check_saves_searches_while_the_ai_is_off(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server.Hunter, "start", lambda self, name, **k: calls.append((name, k["web"])))
+    for provider in ("free", "gemini"):
+        settings.save(daily=["crm"], provider=provider)
+        naps = iter([None])
+        monkeypatch.setattr(server.time, "sleep", lambda s, naps=naps: next(naps))
+        with pytest.raises(StopIteration):
+            server.Hunter().repeat()
+    assert calls == [("crm", False), ("crm", True)]
 
 
 def test_once_a_day_setting_moves_to_the_company():
